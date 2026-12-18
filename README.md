@@ -4,7 +4,7 @@ Facts about the technologies our projects use or consider: which building block 
 
 ## `catalog.tsv`
 
-Tab-separated, one header row, one row per product version line. No tab or line break inside a field. Dates are `YYYY-MM-DD`. A value that cannot be confirmed on the publisher's own page stays empty.
+Tab-separated, one header row, one row per product version line. No tab or line break inside a field. Dates are `YYYY-MM-DD`. An end date the publisher gives only as a month or quarter is recorded as the last day of that month or quarter; a start date given that way stays empty. A value that cannot be confirmed on the publisher's own page stays empty: a date worked out from a policy ("two years after release") is not recorded.
 
 | Column | Content |
 | --- | --- |
@@ -55,7 +55,7 @@ Compatibility between products, only as the publisher documents it. A combinatio
 | `from` | A `product` in `catalog.tsv`, exactly: `Symfony 7.4` |
 | `relation` | `requires` (cannot run without it), `supports` (documented to work with it), `replaces` (named by the publisher as its successor) |
 | `to` | A product name without version, matching every version line of it in `catalog.tsv`: `PHP` |
-| `constraint` | Versions of `to`, comma-separated: `>=8.2` or `>=8.2, <9`; empty for any version |
+| `constraint` | Versions of `to`: comma means and, `|` means or: `>=8.2`, `>=8.2, <9`, `>=20.19, <21 | >=22.12`; empty for any version. A version line meets it at its own precision: `Node.js 22` meets `>=22.12` |
 | `source` | Link to the page that documents the relation |
 | `checked` | Date the relation was last checked against `source` |
 

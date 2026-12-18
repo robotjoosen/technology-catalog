@@ -130,5 +130,17 @@ class Check(unittest.TestCase):
         self.assertIn("no catalog row meets", findings(rows, TODAY, rels)[-1][2])
 
 
+    def test_constraint_alternatives_and_line_precision(self):
+        from check import satisfies
+        self.assertTrue(satisfies((22,), ">=22.22.3, <23 | >=24.15, <25"))
+        self.assertTrue(satisfies((24,), ">=22.22.3, <23 | >=24.15, <25"))
+        self.assertFalse(satisfies((23,), ">=22.22.3, <23 | >=24.15, <25"))
+        self.assertTrue(satisfies((8, 5), ">=8.2, <=8.5"))
+        self.assertFalse(satisfies((8, 6), ">=8.2, <=8.5"))
+        p = self.write(row(product="X 1", building_block="language"))
+        self.side("relations.tsv", RELATION_COLUMNS, "X 1\trequires\tPostgreSQL\t>=1 | \thttps://a.b\t2026-12-01")
+        self.assertIn("constraint '>=1 | '", " ".join(load(p)[2]))
+
+
 if __name__ == "__main__":
     unittest.main()
