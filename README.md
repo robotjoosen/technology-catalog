@@ -55,7 +55,7 @@ Compatibility between products, only as the publisher documents it. A combinatio
 | `from` | A `product` in `catalog.tsv`, exactly: `Symfony 7.4` |
 | `relation` | `requires` (cannot run without it), `supports` (documented to work with it), `replaces` (named by the publisher as its successor) |
 | `to` | A product name without version, matching every version line of it in `catalog.tsv`: `PHP` |
-| `constraint` | Versions of `to`, comma-separated: `>=8.2` or `>=8.2, <9`; empty for any version |
+| `constraint` | Versions of `to`: comma means and, `|` means or: `>=8.2`, `>=8.2, <9`, `>=20.19, <21 | >=22.12`; empty for any version. A version line meets it at its own precision: `Node.js 22` meets `>=22.12` |
 | `source` | Link to the page that documents the relation |
 | `checked` | Date the relation was last checked against `source` |
 

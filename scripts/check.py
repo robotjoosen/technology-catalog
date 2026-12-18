@@ -137,13 +137,18 @@ def in_family(product, name):
 
 
 def satisfies(version, constraint):
-    for part in split_list(constraint):
-        op, want = CONSTRAINT.match(part).groups()
-        want = tuple(int(p) for p in want.split("."))
-        have = version[:len(want)] + (0,) * (len(want) - len(version))
-        if not {">=": have >= want, "<=": have <= want, ">": have > want, "<": have < want, "==": have == want}[op]:
-            return False
-    return True
+    """Alternatives split by '|', each a comma-separated AND. A version line is compared at its own
+    precision: line 22 meets '>=22.22.3' because that patch is in the line."""
+    for alternative in constraint.split("|"):
+        ok = True
+        for part in split_list(alternative):
+            op, want = CONSTRAINT.match(part).groups()
+            want = tuple(int(p) for p in want.split("."))[:len(version)]
+            have = version[:len(want)]
+            ok &= {">=": have >= want, "<=": have <= want, ">": have > want, "<": have < want, "==": have == want}[op]
+        if ok:
+            return True
+    return False
 
 
 def check_relations(relations, catalog_rows):
@@ -157,8 +162,10 @@ def check_relations(relations, catalog_rows):
             errors.append(f"{where}: relation '{r['relation']}' is not one of {', '.join(sorted(RELATIONS))}")
         if not any(in_family(p, r["to"]) for p in products):
             errors.append(f"{where}: to '{r['to']}' matches no product in catalog.tsv")
-        if not all(CONSTRAINT.match(c) for c in split_list(r["constraint"])):
-            errors.append(f"{where}: constraint '{r['constraint']}' is not like '>=8.2' or '>=8.2, <9'")
+        alternatives = r["constraint"].split("|")
+        if not all(CONSTRAINT.match(c) for c in split_list(r["constraint"].replace("|", ","))) or (
+                len(alternatives) > 1 and not all(split_list(a) for a in alternatives)):
+            errors.append(f"{where}: constraint '{r['constraint']}' is not like '>=8.2', '>=8.2, <9' or '>=20, <21 | >=22'")
         if not r["source"].startswith(("http://", "https://")):
             errors.append(f"{where}: source is not a link")
         if not r["checked"]:
