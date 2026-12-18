@@ -1,0 +1,47 @@
+name: maintenance
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+concurrency: maintenance
+jobs:
+  maintain:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_TITLE: Catalog maintenance
+    steps:
+      - uses: actions/checkout@v4
+      - name: Derive statuses from dates and write the findings report
+        run: python3 scripts/check.py catalog.tsv --fix --report "$RUNNER_TEMP/report.md"
+      - name: Open a pull request for status changes
+        run: |
+          if git diff --quiet -- catalog.tsv; then echo "No status changes."; exit 0; fi
+          branch="maintenance/status-$(date -u +%F)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "Update statuses from lifecycle dates"
+          git push --force origin "$branch"
+          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --base "${{ github.event.repository.default_branch }}" --head "$branch" \
+              --title "Update statuses from lifecycle dates ($(date -u +%F))" \
+              --body "Statuses changed because a ga_date, support_until or eol_date has passed. Check each row against its source before merging."
+          fi
+      - name: Open, update or close the maintenance issue
+        run: |
+          gh label create maintenance --color BFD4F2 --description "Catalog maintenance findings" --force
+          issue=$(gh issue list --label maintenance --state open --json number --jq '.[0].number // empty')
+          if grep -q "^No maintenance findings" "$RUNNER_TEMP/report.md"; then
+            [ -n "$issue" ] && gh issue close "$issue" --comment "$(cat "$RUNNER_TEMP/report.md")"
+            exit 0
+          fi
+          if [ -n "$issue" ]; then
+            gh issue edit "$issue" --body-file "$RUNNER_TEMP/report.md"
+          else
+            gh issue create --title "$ISSUE_TITLE" --label maintenance --body-file "$RUNNER_TEMP/report.md"
+          fi
