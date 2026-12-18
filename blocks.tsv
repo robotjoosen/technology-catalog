@@ -1,0 +1,17 @@
+building_block	depends_on
+language	
+runtime	language
+web framework	language
+frontend framework	language
+relational database	
+document database	
+ORM	language,relational database
+job queue	language
+cache	
+search engine	
+object storage	
+identity provider	
+sync engine	relational database
+message broker	
+container orchestration	
+hosting	

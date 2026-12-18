@@ -35,9 +35,34 @@ Tab-separated, one header row, one row per product version line. No tab or line 
 
 Where the dates are known, the status follows from them: before `ga_date` it is `preview`, until `support_until` `supported`, until `eol_date` `security-only`, after that `end-of-life`. Only `discontinued` is set by hand, with its source.
 
+## `blocks.tsv`
+
+The building blocks and which other blocks each one depends on, product-neutral. It sets the order of decisions when a stack is built: a block is decided after the blocks it depends on. Every `building_block` in `catalog.tsv` must be listed here.
+
+| Column | Content |
+| --- | --- |
+| `building_block` | The block's name, as `catalog.tsv` uses it |
+| `depends_on` | Blocks that must be decided first, comma-separated; empty if none |
+
+A dependency is structural, not a preference: an ORM depends on a language and a relational database because it cannot be chosen without them.
+
+## `relations.tsv`
+
+Compatibility between products, only as the publisher documents it. A combination with no row is unknown, not incompatible.
+
+| Column | Content |
+| --- | --- |
+| `from` | A `product` in `catalog.tsv`, exactly: `Symfony 7.4` |
+| `relation` | `requires` (cannot run without it), `supports` (documented to work with it), `replaces` (named by the publisher as its successor) |
+| `to` | A product name without version, matching every version line of it in `catalog.tsv`: `PHP` |
+| `constraint` | Versions of `to`, comma-separated: `>=8.2` or `>=8.2, <9`; empty for any version |
+| `source` | Link to the page that documents the relation |
+| `checked` | Date the relation was last checked against `source` |
+
 ## Changing the catalog
 
 - Open a pull request. Take every fact from the publisher's own page, never from memory or a search summary, and set `checked` to the day you read it.
+- Add the documented `requires` and `supports` relations of each product you add.
 - Add a row for every product a project researched, whether it was chosen or not. A row records a product; it does not endorse it.
 - No preference goes in here: no default, approved, rejected, ranking or reason.
 - Projects pin the catalog: their stack record names the row they use and the commit of this repository it was read at.
@@ -45,7 +70,7 @@ Where the dates are known, the status follows from them: before `ga_date` it is 
 Check locally before you push:
 
 ```sh
-python3 scripts/check.py catalog.tsv
+python3 scripts/check.py catalog.tsv   # also checks blocks.tsv and relations.tsv
 python3 -m unittest discover -s scripts
 ```
 
@@ -53,7 +78,7 @@ python3 -m unittest discover -s scripts
 
 | Workflow | When | What |
 | --- | --- | --- |
-| `check` | Every push and pull request | Runs the tests and validates `catalog.tsv`; fails on an invalid row |
-| `maintenance` | Mondays 06:00 UTC, or by hand | Derives each status from its dates and opens a pull request when one changed. Writes the findings (status that disagrees with its dates, row not checked for over a year, end of life within a year, ended products) to one open issue labelled `maintenance`, and closes it when there are none |
+| `check` | Every push and pull request | Runs the tests and validates all three files; fails on an invalid row, an unknown block or product, or a cycle between blocks |
+| `maintenance` | Mondays 06:00 UTC, or by hand | Derives each status from its dates and opens a pull request when one changed. Writes the findings (status that disagrees with its dates, row not checked for over a year, end of life within a year, ended products, a `requires` that no live catalog row meets) to one open issue labelled `maintenance`, and closes it when there are none |
 
 A pull request opened by the `maintenance` workflow does not start the `check` workflow, because GitHub does not run workflows on events caused by its own token. Run `check` by hand on that branch, or close and reopen the pull request, before merging.

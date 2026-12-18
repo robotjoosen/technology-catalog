@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check import COLUMNS, findings, main, read, report
+from check import BLOCK_COLUMNS, COLUMNS, RELATION_COLUMNS, findings, load, main, read, report
 
 TODAY = dt.date(2026, 12, 18)
 HEADER = "\t".join(COLUMNS)
@@ -27,7 +27,12 @@ class Check(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         p = Path(self.tmp.name) / "catalog.tsv"
         p.write_text("\n".join([HEADER, *rows]) + "\n", encoding="utf-8")
+        self.side("blocks.tsv", BLOCK_COLUMNS, "language\t", "relational database\t", "web framework\tlanguage")
+        self.side("relations.tsv", RELATION_COLUMNS)
         return p
+
+    def side(self, name, columns, *rows):
+        (Path(self.tmp.name) / name).write_text("\n".join(["\t".join(columns), *rows]) + "\n", encoding="utf-8")
 
     def test_valid_row(self):
         rows, errors = read(self.write(row()))
@@ -85,6 +90,44 @@ class Check(unittest.TestCase):
 
     def test_main_fails_on_invalid(self):
         self.assertEqual(main([str(self.write(row(status="bogus"))), "--today", "2026-12-18"]), 1)
+
+
+    def test_blocks_unknown_dependency_cycle_and_unlisted(self):
+        p = self.write(row(building_block="cache"))
+        self.side("blocks.tsv", BLOCK_COLUMNS, "a\tb", "b\ta", "c\tmissing")
+        text = " ".join(load(p)[2])
+        self.assertIn("depends on unknown block 'missing'", text)
+        self.assertIn("cycle: a -> b -> a", text)
+        self.assertIn("block 'cache' is not listed in blocks.tsv", text)
+
+    def test_relations_validated_against_catalog(self):
+        p = self.write(row(product="Symfony 7.4", building_block="web framework"), row(product="PHP 8.4", building_block="language"))
+        self.side("relations.tsv", RELATION_COLUMNS,
+                  "Symfony 7.4\trequires\tPHP\t>=8.2\thttps://symfony.com/releases/7.4\t2026-12-01",
+                  "Symfony 7\tneeds\tRuby\tabout 8\tnot-a-link\t")
+        text = " ".join(load(p)[2])
+        self.assertNotIn("line 2", text)
+        for expected in ("from 'Symfony 7'", "relation 'needs'", "to 'Ruby'", "constraint 'about 8'",
+                         "source is not a link", "checked is empty"):
+            self.assertIn(expected, text)
+
+    def test_requires_met_only_by_ended_rows(self):
+        p = self.write(row(product="Symfony 7.4", building_block="web framework"),
+                       row(product="PHP 8.1", building_block="language", status="end-of-life",
+                           support_until="2023-11-25", eol_date="2025-12-31"),
+                       row(product="PHP 8.4", building_block="language"))
+        rel = "Symfony 7.4\trequires\tPHP\t{}\thttps://symfony.com/releases/7.4\t2026-12-01"
+        self.side("relations.tsv", RELATION_COLUMNS, rel.format(">=8.2"))
+        rows, rels, errors = load(p)
+        self.assertEqual(errors, [])
+        self.assertEqual([k for k, _, _ in findings(rows, TODAY, rels) if k == "requires"], [])
+        self.side("relations.tsv", RELATION_COLUMNS, rel.format("<8.2"))
+        rows, rels, _ = load(p)
+        got = [m for k, _, m in findings(rows, TODAY, rels) if k == "requires"]
+        self.assertEqual(got, ["every catalog row that meets it has ended: PHP 8.1"])
+        self.side("relations.tsv", RELATION_COLUMNS, rel.format(">=9"))
+        rows, rels, _ = load(p)
+        self.assertIn("no catalog row meets", findings(rows, TODAY, rels)[-1][2])
 
 
 if __name__ == "__main__":
