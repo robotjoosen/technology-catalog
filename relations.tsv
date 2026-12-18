@@ -1,1 +1,14 @@
 from	relation	to	constraint	source	checked
+Symfony 5.4	requires	PHP	>=7.2.5	https://symfony.com/releases	2026-12-18
+Symfony 6.4	requires	PHP	>=8.1	https://symfony.com/releases	2026-12-18
+Symfony 7.4	requires	PHP	>=8.2	https://symfony.com/releases/7.4	2026-12-18
+Symfony 8.1	requires	PHP	>=8.4	https://symfony.com/releases	2026-12-18
+Symfony 8.2	requires	PHP	>=8.4	https://symfony.com/releases/8.2	2026-12-18
+Laravel 12	requires	PHP	>=8.2, <=8.5	https://laravel.com/docs/master/releases	2026-12-18
+Laravel 13	requires	PHP	>=8.3, <=8.5	https://laravel.com/docs/master/releases	2026-12-18
+Django 5.2	requires	Python	>=3.10, <=3.14	https://docs.djangoproject.com/en/dev/faq/install/#what-python-version-can-i-use-with-django	2026-12-18
+Django 6.0	requires	Python	>=3.12, <=3.14	https://docs.djangoproject.com/en/dev/faq/install/#what-python-version-can-i-use-with-django	2026-12-18
+Django 6.1	requires	Python	>=3.12, <=3.15	https://docs.djangoproject.com/en/dev/faq/install/#what-python-version-can-i-use-with-django	2026-12-18
+FastAPI 0.168	requires	Python	>=3.11	https://pypi.org/project/fastapi/	2026-12-18
+NestJS 12	requires	Node.js	>=20.19	https://docs.nestjs.com/faq/versions	2026-12-18
+Next.js 16	requires	Node.js	>=20.9	https://nextjs.org/docs/app/getting-started/installation	2026-12-18

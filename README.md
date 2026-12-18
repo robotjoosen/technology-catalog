@@ -4,7 +4,7 @@ Facts about the technologies our projects use or consider: which building block 
 
 ## `catalog.tsv`
 
-Tab-separated, one header row, one row per product version line. No tab or line break inside a field. Dates are `YYYY-MM-DD`. A value that cannot be confirmed on the publisher's own page stays empty.
+Tab-separated, one header row, one row per product version line. No tab or line break inside a field. Dates are `YYYY-MM-DD`. An end date the publisher gives only as a month or quarter is recorded as the last day of that month or quarter; a start date given that way stays empty. A value that cannot be confirmed on the publisher's own page stays empty: a date worked out from a policy ("two years after release") is not recorded.
 
 | Column | Content |
 | --- | --- |
