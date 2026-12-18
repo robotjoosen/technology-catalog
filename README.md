@@ -34,4 +34,4 @@ The docs are an [OKF](https://github.com/GoogleCloudPlatform/knowledge-catalog/b
 
 ## Licence
 
-No licence has been chosen yet.
+MIT, see [LICENSE](LICENSE).
