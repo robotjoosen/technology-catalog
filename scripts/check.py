@@ -1,4 +1,5 @@
-"""Check catalog.tsv: validate rows, derive lifecycle status from dates, report maintenance findings.
+"""Check catalog.tsv, blocks.tsv and relations.tsv: validate rows, derive lifecycle status from dates,
+report maintenance findings. blocks.tsv and relations.tsv are read from the folder catalog.tsv is in.
 
 Usage:
   python3 scripts/check.py catalog.tsv                 validate; exit 1 on invalid rows
@@ -8,45 +9,62 @@ Usage:
 """
 import argparse
 import datetime as dt
+import re
 import sys
+from pathlib import Path
 
 COLUMNS = [
     "building_block", "product", "vendor", "licence", "licence_changed", "hosting", "regions", "status",
     "ga_date", "support_until", "eol_date", "latest_release", "source", "checked",
 ]
+BLOCK_COLUMNS = ["building_block", "depends_on"]
+RELATION_COLUMNS = ["from", "relation", "to", "constraint", "source", "checked"]
 STATUSES = {"preview", "supported", "security-only", "end-of-life", "discontinued"}
+ENDED = {"end-of-life", "discontinued"}
 HOSTING = {"saas", "paas", "self-hosted"}
+RELATIONS = {"requires", "supports", "replaces"}
 DATES = ["licence_changed", "ga_date", "support_until", "eol_date", "checked"]
 STALE_DAYS = 365
 EOL_WARN_DAYS = 365
+CONSTRAINT = re.compile(r"^(>=|<=|>|<|==)\s*(\d+(?:\.\d+)*)$")
 
 
 def parse_date(value):
     return dt.date.fromisoformat(value) if value else None
 
 
-def read(path):
+def split_list(value):
+    return [v.strip() for v in value.split(",") if v.strip()]
+
+
+def read_tsv(path, columns):
     """Return (rows, errors). Each row is a dict with its line number under '_line'."""
-    errors, rows = [], []
     with open(path, encoding="utf-8", newline="") as f:
         lines = f.read().split("\n")
     if lines and lines[-1] == "":
         lines.pop()
-    if not lines or lines[0].split("\t") != COLUMNS:
-        return [], [f"line 1: header must be: {' '.join(COLUMNS)}"]
-    seen = set()
+    if not lines or lines[0].split("\t") != columns:
+        return [], [f"line 1: header must be: {' '.join(columns)}"]
+    rows, errors = [], []
     for n, line in enumerate(lines[1:], start=2):
         fields = line.split("\t")
-        if len(fields) != len(COLUMNS):
-            errors.append(f"line {n}: {len(fields)} fields, expected {len(COLUMNS)}")
+        if len(fields) != len(columns):
+            errors.append(f"line {n}: {len(fields)} fields, expected {len(columns)}")
             continue
-        row = dict(zip(COLUMNS, fields), _line=n)
-        errors += [f"line {n}: {e}" for e in validate(row)]
+        rows.append(dict(zip(columns, fields), _line=n))
+    return rows, errors
+
+
+def read(path):
+    """Read and validate catalog.tsv. Returns (rows, errors)."""
+    rows, errors = read_tsv(path, COLUMNS)
+    seen = set()
+    for row in rows:
+        errors += [f"line {row['_line']}: {e}" for e in validate(row)]
         key = (row["building_block"], row["product"])
         if key in seen:
-            errors.append(f"line {n}: duplicate row for {key[1]} as {key[0]}")
+            errors.append(f"line {row['_line']}: duplicate row for {key[1]} as {key[0]}")
         seen.add(key)
-        rows.append(row)
     return rows, errors
 
 
@@ -57,17 +75,100 @@ def validate(row):
             errs.append(f"{col} is empty")
     if row["status"] and row["status"] not in STATUSES:
         errs.append(f"status '{row['status']}' is not one of {', '.join(sorted(STATUSES))}")
-    for col in DATES:
-        try:
-            parse_date(row[col])
-        except ValueError:
-            errs.append(f"{col} '{row[col]}' is not YYYY-MM-DD")
-    bad = {h.strip() for h in row["hosting"].split(",") if h.strip()} - HOSTING
+    errs += check_dates(row, DATES)
+    bad = set(split_list(row["hosting"])) - HOSTING
     if bad:
         errs.append(f"hosting has unknown values: {', '.join(sorted(bad))}")
     if row["source"] and not row["source"].startswith(("http://", "https://")):
         errs.append("source is not a link")
     return errs
+
+
+def check_dates(row, cols):
+    errs = []
+    for col in cols:
+        try:
+            parse_date(row[col])
+        except ValueError:
+            errs.append(f"{col} '{row[col]}' is not YYYY-MM-DD")
+    return errs
+
+
+def check_blocks(blocks, catalog_rows):
+    """Returns (errors in blocks.tsv, errors in catalog.tsv): unknown dependencies, cycles, unlisted blocks."""
+    errors, deps = [], {}
+    for b in blocks:
+        name = b["building_block"]
+        if not name:
+            errors.append(f"line {b['_line']}: building_block is empty")
+        elif name in deps:
+            errors.append(f"line {b['_line']}: duplicate block {name}")
+        deps[name] = split_list(b["depends_on"])
+    for b in blocks:
+        for d in split_list(b["depends_on"]):
+            if d not in deps:
+                errors.append(f"line {b['_line']}: depends on unknown block '{d}'")
+    state = {}
+
+    def visit(n, path):
+        state[n] = "open"
+        for d in deps.get(n, []):
+            if state.get(d) == "open":
+                errors.append(f"cycle: {' -> '.join(path + [n, d])}")
+            elif d in deps and d not in state:
+                visit(d, path + [n])
+        state[n] = "done"
+
+    for n in deps:
+        if n not in state:
+            visit(n, [])
+    missing = sorted({r["building_block"] for r in catalog_rows} - set(deps))
+    return errors, [f"block '{m}' is not listed in blocks.tsv" for m in missing]
+
+
+def version_of(product):
+    m = re.search(r"\d+(?:\.\d+)*", product)
+    return tuple(int(p) for p in m.group().split(".")) if m else None
+
+
+def in_family(product, name):
+    """'PHP 8.4' is in the family 'PHP'; a name without a version matches only itself."""
+    return product == name or product.startswith(name + " ")
+
+
+def satisfies(version, constraint):
+    for part in split_list(constraint):
+        op, want = CONSTRAINT.match(part).groups()
+        want = tuple(int(p) for p in want.split("."))
+        have = version[:len(want)] + (0,) * (len(want) - len(version))
+        if not {">=": have >= want, "<=": have <= want, ">": have > want, "<": have < want, "==": have == want}[op]:
+            return False
+    return True
+
+
+def check_relations(relations, catalog_rows):
+    products = {r["product"] for r in catalog_rows}
+    errors, seen = [], set()
+    for r in relations:
+        where = f"line {r['_line']}"
+        if r["from"] not in products:
+            errors.append(f"{where}: from '{r['from']}' is not a product in catalog.tsv")
+        if r["relation"] not in RELATIONS:
+            errors.append(f"{where}: relation '{r['relation']}' is not one of {', '.join(sorted(RELATIONS))}")
+        if not any(in_family(p, r["to"]) for p in products):
+            errors.append(f"{where}: to '{r['to']}' matches no product in catalog.tsv")
+        if not all(CONSTRAINT.match(c) for c in split_list(r["constraint"])):
+            errors.append(f"{where}: constraint '{r['constraint']}' is not like '>=8.2' or '>=8.2, <9'")
+        if not r["source"].startswith(("http://", "https://")):
+            errors.append(f"{where}: source is not a link")
+        if not r["checked"]:
+            errors.append(f"{where}: checked is empty")
+        errors += [f"{where}: {e}" for e in check_dates(r, ["checked"])]
+        key = (r["from"], r["relation"], r["to"])
+        if key in seen:
+            errors.append(f"{where}: duplicate relation {' '.join(key)}")
+        seen.add(key)
+    return errors
 
 
 def derive(row, today):
@@ -86,7 +187,7 @@ def derive(row, today):
     return None
 
 
-def findings(rows, today):
+def findings(rows, today, relations=()):
     out = []
     for r in rows:
         name = f"{r['product']} ({r['building_block']})"
@@ -99,8 +200,23 @@ def findings(rows, today):
         eol = parse_date(r["eol_date"])
         if eol and 0 <= (eol - today).days <= EOL_WARN_DAYS:
             out.append(("eol-soon", name, f"end of life on {r['eol_date']}"))
-        if r["status"] in ("end-of-life", "discontinued"):
+        if r["status"] in ENDED:
             out.append(("ended", name, f"status `{r['status']}`"))
+    for rel in relations:
+        label = f"{rel['from']} {rel['relation']} {rel['to']} {rel['constraint']}".strip()
+        checked = parse_date(rel["checked"])
+        if checked and (today - checked).days > STALE_DAYS:
+            out.append(("stale", label, f"last checked {rel['checked']}; check it against {rel['source']}"))
+        if rel["relation"] != "requires":
+            continue
+        targets = [r for r in rows if in_family(r["product"], rel["to"])
+                   and (not rel["constraint"] or (version_of(r["product"])
+                                                  and satisfies(version_of(r["product"]), rel["constraint"])))]
+        if not targets:
+            out.append(("requires", label, "no catalog row meets this requirement"))
+        elif all(r["status"] in ENDED for r in targets):
+            out.append(("requires", label, "every catalog row that meets it has ended: "
+                        + ", ".join(r["product"] for r in targets)))
     return out
 
 
@@ -131,6 +247,7 @@ def report(found, today):
         "stale": "Not checked for over a year",
         "eol-soon": "End of life within a year",
         "ended": "End of life or discontinued",
+        "requires": "Requirement not met by any live catalog row",
     }
     out = [f"Maintenance findings on {today}.\n"]
     for kind, title in titles.items():
@@ -140,6 +257,20 @@ def report(found, today):
     return "\n".join(out) + "\n"
 
 
+def load(catalog):
+    """Read and validate all three files. Returns (rows, relations, errors as 'file: line n: message')."""
+    folder = Path(catalog).parent
+    blocks_path, relations_path = folder / "blocks.tsv", folder / "relations.tsv"
+    rows, errs = read(catalog)
+    errors = [f"{catalog}: {e}" for e in errs]
+    blocks, errs = read_tsv(blocks_path, BLOCK_COLUMNS)
+    block_errs, catalog_errs = check_blocks(blocks, rows)
+    errors += [f"{blocks_path}: {e}" for e in errs + block_errs] + [f"{catalog}: {e}" for e in catalog_errs]
+    relations, errs = read_tsv(relations_path, RELATION_COLUMNS)
+    errors += [f"{relations_path}: {e}" for e in errs + check_relations(relations, rows)]
+    return rows, relations, errors
+
+
 def main(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("catalog")
@@ -147,9 +278,9 @@ def main(argv=None):
     p.add_argument("--report")
     p.add_argument("--today", type=dt.date.fromisoformat, default=dt.date.today())
     a = p.parse_args(argv)
-    rows, errors = read(a.catalog)
+    rows, relations, errors = load(a.catalog)
     for e in errors:
-        print(f"{a.catalog}: {e}", file=sys.stderr)
+        print(e, file=sys.stderr)
     if errors:
         return 1
     if a.fix:
@@ -158,8 +289,8 @@ def main(argv=None):
         rows, _ = read(a.catalog)
     if a.report:
         with open(a.report, "w", encoding="utf-8") as f:
-            f.write(report(findings(rows, a.today), a.today))
-    print(f"{len(rows)} row(s) valid")
+            f.write(report(findings(rows, a.today, relations), a.today))
+    print(f"{len(rows)} catalog row(s), {len(relations)} relation(s) valid")
     return 0
 
 
